@@ -1,11 +1,13 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.middleware import SameOriginMiddleware
-from app.routers import auth, health
+from app.routers import auth, deploy_keys, health, projects
 from app.settings import Settings, get_settings
 
 
@@ -20,7 +22,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         app.state.engine.dispose()
 
     app = FastAPI(
-        title="CODEFAS Manager API",
+        title="OManager API",
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
@@ -29,12 +31,20 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.state.settings = app_settings
     app.state.engine = app_engine
     app.state.session_factory = session_factory
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        errors = [{"loc": error["loc"], "msg": error["msg"], "type": error["type"]} for error in exc.errors()]
+        return JSONResponse(status_code=422, content={"detail": errors})
+
     app.add_middleware(
         SameOriginMiddleware,
         allowed_origin=app_settings.normalized_public_origin,
     )
     app.include_router(auth.router)
     app.include_router(health.router)
+    app.include_router(projects.router)
+    app.include_router(deploy_keys.router)
     return app
 
 

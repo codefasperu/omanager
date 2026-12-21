@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "CODEFAS Manager",
-  description: "Administración segura de infraestructura CODEFAS",
+  title: "OManager",
+  description: "Administración segura de infraestructura Odoo",
 };
 
 export default function RootLayout({

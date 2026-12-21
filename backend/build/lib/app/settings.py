@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     jwt_secret: SecretStr = Field(validation_alias="JWT_SECRET")
     bootstrap_admin_email: EmailStr = Field(validation_alias="BOOTSTRAP_ADMIN_EMAIL")
     bootstrap_admin_password: SecretStr = Field(validation_alias="BOOTSTRAP_ADMIN_PASSWORD")
-    public_origin: str = "https://omanager.codefasperu.com"
+    public_origin: str = "http://localhost:84"
     cookie_secure: bool = True
     access_token_ttl_minutes: int = Field(default=30, ge=5, le=120)
 

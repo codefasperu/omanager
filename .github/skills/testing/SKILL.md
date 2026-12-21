@@ -1,6 +1,6 @@
 ---
 name: testing
-description: Selecciona pruebas y verificaciones para cambios incrementales de CODEFAS Manager.
+description: Selecciona pruebas y verificaciones para cambios incrementales de OManager.
 ---
 
 # Pruebas

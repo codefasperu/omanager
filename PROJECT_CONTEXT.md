@@ -2,36 +2,44 @@
 
 ## Objetivo
 
-Construir CODEFAS Manager, una plataforma interna para inventariar y, en fases
-posteriores, administrar infraestructura Docker que aloja Odoo Community.
-Debe reconocer recursos preexistentes y externos sin asumir que todos siguen
-una misma convención ni modificar recursos de clientes durante la primera etapa.
+Construir OManager, una plataforma interna e independiente de Portainer
+para crear y administrar instalaciones nuevas de Odoo. Una instancia
+Odoo podrá atender varias bases que comparten versión y lógica; también se
+podrán crear instalaciones Odoo y PostgreSQL separadas para clientes aislados.
+Importar o descubrir instalaciones preexistentes no es el objetivo inicial.
+La compatibilidad con Odoo Enterprise se contempla a futuro y aún no está
+implementada ni validada.
 
 ## Alcance actual
 
 La Fase 1 incluye FastAPI, Next.js, PostgreSQL administrativo, migraciones,
 login inicial, agente local con conexión de solo lectura al Socket Proxy y
-Nginx interno detrás del Nginx Proxy Manager existente. No implementa
-descubrimiento de contenedores, bases de datos clientes ni cambios de
-infraestructura.
+Nginx interno. No implementa descubrimiento de contenedores ni inventario de
+bases de datos clientes existentes. El panel autenticado se configura en `localhost:84`, sin
+dominio. Permite guardar borradores de proyectos y referencias de repositorios
+en la base administrativa y generar claves SSH para repositorios privados.
+La implementación inicial de despliegue crea entornos nuevos con Odoo 19,
+PostgreSQL 16 y repositorios públicos; las claves aún no se usan al clonar.
 
 ## Decisiones principales
 
 - Frontend Next.js/React/TypeScript y backend Python/FastAPI serán aplicaciones
   independientes.
-- La configuración de CODEFAS Manager residirá en PostgreSQL propio; nunca en
+- La configuración de OManager residirá en PostgreSQL propio; nunca en
   las bases de datos de clientes.
 - Un agente local será el único componente autorizado a consultar el Docker
   Socket Proxy. Su primera versión será de solo lectura.
 - Las cuentas iniciales usan roles; la matriz de permisos y administración de
   usuarios se ampliarán antes de habilitar operaciones de infraestructura.
-- Las asociaciones inferidas entre recursos deben conservar evidencia y nivel
-  de confianza; las asociaciones inciertas se marcarán como pendientes.
-- Los recursos externos no se considerarán administrados automáticamente.
-- Nginx Proxy Manager termina HTTPS; Nginx de Manager se limita al upstream
-  HTTP `172.18.0.1:82`, enlazado a la interfaz gateway de `codefas_net`.
+- Las relaciones de recursos creados por Manager deberán registrarse
+  explícitamente; los recursos externos no se administrarán automáticamente.
+- El acceso local usa `127.0.0.1:84`; la configuración existente con Nginx
+  Proxy Manager y el upstream `172.18.0.1:82` sigue siendo opcional.
 - El Docker Socket Proxy solo se conecta a la red privada del agente y conserva
   `POST=0`.
+- Se aprobó un aprovisionador separado para el motor Docker existente con
+  puertos locales. Su acceso al socket implica privilegios sobre el host;
+  la implementación inicial y sus limitaciones constan en D-010.
 
 Las decisiones y sus motivos se registran en [DECISIONS.md](DECISIONS.md).
 
@@ -45,17 +53,17 @@ Las decisiones y sus motivos se registran en [DECISIONS.md](DECISIONS.md).
 | Cola futura | Redis | Compose; aún no consumido |
 | Límite de acceso Docker | Docker Socket Proxy, solo lectura | Compose |
 | Agente local | Python, Docker SDK; health/readiness solamente | Fase 1 |
-| Entrada pública | Nginx Proxy Manager existente | TLS termina en NPM |
-| Reverse proxy de aplicación | Nginx oficial, upstream interno | Compose |
+| Entrada pública | Nginx Proxy Manager existente | Alternativa opcional; TLS termina en NPM |
+| Reverse proxy de aplicación | Nginx oficial | Compose; acceso local en `127.0.0.1:84` |
 
 ## Modelo previsto
 
-El modelo evolucionará para incluir clientes, servidores, agentes, recursos
-Docker, instancias Odoo/PostgreSQL/Nginx, bases de datos, dominios, entornos,
-relaciones de infraestructura, referencias de credenciales, ejecuciones de
-descubrimiento, auditoría, usuarios y roles. Los IDs internos serán estables y
-se conservarán los identificadores externos de Docker. No se presupone una
-relación uno a uno entre instancias y bases de datos.
+El modelo evolucionará para incluir proyectos, clientes, servidores, agentes,
+recursos Docker administrados, instancias Odoo/PostgreSQL/Nginx, bases de datos,
+dominios, entornos, versiones, addons, referencias de credenciales, backups,
+auditoría, usuarios y roles. Los IDs internos serán estables y se conservarán
+los identificadores externos de Docker. No se presupone una relación uno a uno
+entre instancias y bases de datos.
 
 ## Restricciones de la primera etapa
 
@@ -65,14 +73,13 @@ relación uno a uno entre instancias y bases de datos.
 - No ejecutar comandos Docker recibidos desde el frontend.
 - No exponer contraseñas, claves privadas ni secretos en la interfaz o logs.
 - No inventar asociaciones cuando la evidencia no sea suficiente.
-- Toda capacidad nueva de escritura debe esperar a una etapa posterior y una
-  decisión de seguridad documentada.
+- La excepción para crear infraestructura nueva está documentada en D-010.
 
 ## Estructura
 
 ```text
 .github/
-  agents/codefas-manager.agent.md
+  agents/OManagerDev.agent.md
   skills/<skill>/SKILL.md
 backend/
 frontend/

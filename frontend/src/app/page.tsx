@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
+import Dashboard from "./dashboard";
 
 type User = {
   id: string;
@@ -97,7 +98,7 @@ export default function HomePage() {
     return (
       <main className="grid min-h-screen place-items-center px-6">
         <section className="max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-8 text-center shadow-2xl">
-          <p className="text-sm font-medium uppercase tracking-[0.2em] text-cyan-400">CODEFAS Manager</p>
+          <p className="text-sm font-medium uppercase tracking-[0.2em] text-cyan-400">OManager</p>
           <h1 className="mt-4 text-2xl font-semibold text-white">Servicio temporalmente no disponible</h1>
           <p className="mt-3 text-sm leading-6 text-slate-400">
             No fue posible verificar la sesión con la API. Comprueba el estado de los servicios e inténtalo nuevamente.
@@ -115,42 +116,10 @@ export default function HomePage() {
 
   if (view === "authenticated" && user) {
     return (
-      <main className="min-h-screen">
-        <header className="flex items-center justify-between border-b border-slate-800 px-6 py-4 lg:px-10">
-          <div>
-            <p className="text-lg font-semibold text-white">CODEFAS Manager</p>
-            <p className="text-xs text-slate-500">Administración de infraestructura</p>
-          </div>
-          <div className="flex items-center gap-4">
-            <div className="hidden text-right sm:block">
-              <p className="text-sm text-slate-200">{user.email}</p>
-              <p className="text-xs capitalize text-slate-500">{user.role.replaceAll("_", " ")}</p>
-            </div>
-            <button
-              onClick={handleLogout}
-              className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:border-slate-500 hover:text-white"
-            >
-              Cerrar sesión
-            </button>
-          </div>
-        </header>
-        <section className="mx-auto max-w-6xl px-6 py-12 lg:px-10">
-          <p className="text-sm font-medium uppercase tracking-[0.2em] text-cyan-400">Fase 1</p>
-          <h1 className="mt-3 text-3xl font-semibold text-white">Infraestructura básica lista</h1>
-          <p className="mt-3 max-w-2xl leading-7 text-slate-400">
-            La sesión está autenticada. El inventario de contenedores y el estado de los servicios se mostrarán cuando
-            comience el descubrimiento en la Fase 2.
-          </p>
-          <article className="mt-9 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-            <p className="text-sm font-medium text-slate-200">Descubrimiento aún no iniciado</p>
-            <p className="mt-2 text-sm leading-6 text-slate-400">
-              No se muestran recursos de infraestructura hasta que el agente de solo lectura y las vistas de inventario
-              estén implementados.
-            </p>
-          </article>
-          {error && <p className="mt-6 text-sm text-rose-300" role="alert">{error}</p>}
-        </section>
-      </main>
+      <>
+        <Dashboard email={user.email} role={user.role} onLogout={handleLogout} />
+        {error && <p className="fixed bottom-4 right-4 rounded-lg bg-slate-900 p-4 text-sm text-rose-300" role="alert">{error}</p>}
+      </>
     );
   }
 
@@ -158,8 +127,8 @@ export default function HomePage() {
     <main className="grid min-h-screen place-items-center px-5 py-10">
       <section className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/90 p-8 shadow-2xl shadow-black/30">
         <div className="mb-8">
-          <p className="text-sm font-medium uppercase tracking-[0.2em] text-cyan-400">CODEFAS</p>
-          <h1 className="mt-3 text-3xl font-semibold text-white">Manager</h1>
+          <p className="text-sm font-medium uppercase tracking-[0.2em] text-cyan-400">Administración de Odoo</p>
+          <h1 className="mt-3 text-3xl font-semibold text-white">OManager</h1>
           <p className="mt-2 text-sm text-slate-400">Ingresa con tu cuenta de administración.</p>
         </div>
         <form onSubmit={handleLogin} className="space-y-5">
@@ -197,7 +166,7 @@ export default function HomePage() {
           </button>
         </form>
         <p className="mt-6 text-xs leading-5 text-slate-500">
-          Acceso restringido al equipo CODEFAS. La infraestructura solo se consulta; aún no se realizan cambios en servicios.
+          Acceso restringido al equipo de administración. Los despliegues nuevos se gestionan desde Proyectos.
         </p>
       </section>
     </main>

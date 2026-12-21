@@ -1,6 +1,6 @@
 ---
 name: odoo-infrastructure
-description: Orienta el análisis de configuración, versiones, addons y relaciones de instancias Odoo Community.
+description: Orienta el análisis de configuración, versiones, addons y relaciones de instancias Odoo.
 ---
 
 # Infraestructura Odoo

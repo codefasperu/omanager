@@ -1,6 +1,6 @@
 ---
 name: frontend-development
-description: Define las convenciones para la futura interfaz Next.js, TypeScript y shadcn/ui de CODEFAS Manager.
+description: Define las convenciones para la interfaz Next.js, TypeScript y shadcn/ui de OManager.
 ---
 
 # Desarrollo frontend

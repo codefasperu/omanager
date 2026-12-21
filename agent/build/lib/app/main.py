@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 DOCKER_HOST = os.getenv("DOCKER_HOST", "tcp://socket-proxy:2375")
 
 app = FastAPI(
-    title="CODEFAS Manager Agent",
+    title="OManager Agent",
     docs_url=None,
     redoc_url=None,
     openapi_url=None,

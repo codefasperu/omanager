@@ -3,8 +3,7 @@
 ## Requisitos
 
 - Docker Engine y Docker Compose v2.
-- Red Docker externa `codefas_net`, compartida con `npm_app`.
-- Puertos 80/443 conservados por Nginx Proxy Manager.
+- Puerto 84 disponible en la interfaz local.
 
 ## Configuración inicial
 
@@ -13,30 +12,46 @@ sobrescribas.** Añade los valores que falten tomando como referencia
 `.env.example`:
 
 - `JWT_SECRET`: genera uno con `openssl rand -hex 32`.
+- `SECRETS_ENCRYPTION_KEY`: clave independiente de Fernet, necesaria para
+  proteger las claves privadas de repositorios. Genérala una sola vez con
+  `python3 -c 'import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())'`
+  y colócala en `.env` sin compartirla. No la cambies ni la regeneres: las
+  claves privadas existentes dejarían de poder descifrarse. Conserva una
+  copia segura separada de la base administrativa.
 - `BOOTSTRAP_ADMIN_EMAIL`: correo inicial del superadministrador.
 - `BOOTSTRAP_ADMIN_PASSWORD`: contraseña única de al menos 14 caracteres.
-- `MANAGER_PROXY_BIND_IP`: gateway actual de `codefas_net` (`172.18.0.1`).
+- Para acceso local: `PUBLIC_ORIGIN=http://localhost:84`,
+  `MANAGER_PROXY_BIND_IP=127.0.0.1`, `MANAGER_HTTP_PORT=84` y
+  `COOKIE_SECURE=true`. Usa exactamente `localhost`, no `127.0.0.1`, en el
+  navegador: la protección de origen compara la dirección completa.
 
 El usuario inicial se crea solo si la tabla de usuarios está vacía. Cambiar
 estas variables después no restablece ni cambia contraseñas existentes.
+Protege `.env` con permisos restrictivos y no compartas sus credenciales. La
+cookie sigue marcada `Secure`; los navegadores modernos permiten esta cookie
+en `http://localhost`. No uses HTTP para acceso remoto.
 
-## Nginx Proxy Manager
+## Nginx Proxy Manager opcional
 
-En NPM crea o actualiza el Proxy Host:
+La configuración anterior con NPM sigue siendo una alternativa para HTTPS y no
+es necesaria para acceso local. Requiere una red y un NPM ya existentes. Para
+usarla, configura `PUBLIC_ORIGIN` con el dominio HTTPS que elijas,
+`MANAGER_PROXY_BIND_IP=172.18.0.1` y `MANAGER_HTTP_PORT=82`, y en NPM crea o
+actualiza el Proxy Host:
 
-- **Domain:** `omanager.codefasperu.com`
+- **Domain:** el dominio configurado en `PUBLIC_ORIGIN`.
 - **Scheme:** `http`
 - **Forward Hostname/IP:** `172.18.0.1`
 - **Forward Port:** `82`
 - Activa WebSocket Support.
 - Selecciona o emite el certificado SSL en NPM y fuerza HTTPS.
 
-El proxy upstream está enlazado solo a la dirección gateway de `codefas_net`,
+El proxy upstream está enlazado solo a la dirección gateway de la red de NPM,
 para que el servicio no publique HTTP en las interfaces públicas del host. Si
 se recrea esa red, obtiene el gateway con:
 
 ```sh
-docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' codefas_net
+docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' NOMBRE_DE_RED
 ```
 
 Actualiza `MANAGER_PROXY_BIND_IP` si el resultado ya no es `172.18.0.1`.
@@ -52,16 +67,56 @@ docker compose logs --tail=100
 ```
 
 Espera a que PostgreSQL, backend, frontend, agente y Nginx aparezcan como
-`healthy`. Comprueba el proxy desde el host:
+`healthy`. Comprueba el acceso local desde el host:
 
 ```sh
-curl -H 'Host: omanager.codefasperu.com' http://172.18.0.1:82/api/health/ready
-curl -I https://omanager.codefasperu.com
+curl http://localhost:84/api/health/ready
 ```
 
-El backend aplica Alembic y crea el superadministrador inicial al arrancar.
-El agente únicamente comprueba que puede llegar al Docker Socket Proxy; el
-descubrimiento de inventario se implementará en la Fase 2.
+Entra en `http://localhost:84` con las credenciales bootstrap. El backend aplica
+Alembic y crea el superadministrador inicial al arrancar. El agente únicamente
+comprueba que puede llegar al Docker Socket Proxy. Los administradores pueden
+guardar borradores con versiones y URL HTTPS de repositorios públicos, por
+ejemplo `https://github.com/OCA/web.git` o una URL pública de GitLab. También
+siguen admitidas las referencias antiguas `propietario/repositorio` de GitHub.
+Al elegir **Desplegar**, indica un puerto local libre, una contraseña
+maestra de Odoo y el contenido de `odoo.conf` con una única sección `[options]`.
+No incluyas contraseñas en la configuración; OManager establece las opciones
+de conexión, rutas de addons y puerto. Guarda la contraseña maestra de forma
+segura. El despliegue clona repositorios públicos y crea recursos nuevos.
+El estado y acceso a `http://localhost:PUERTO` aparecen en el proyecto.
+
+Solo están admitidos Odoo 19.0, PostgreSQL 16 y repositorios públicos HTTPS,
+sin credenciales, parámetros, redirecciones ni submódulos. Los servidores deben
+resolver a direcciones públicas. Los repositorios nuevos se guardan en el
+volumen de addons como `public/19.0/propietario/repositorio`, incluyendo su
+directorio `.git` y el historial de la rama elegida; para grupos anidados se
+conservan los niveles adicionales.
+Las carpetas se derivan de la URL en minúsculas y dos repositorios no pueden
+tener la misma ruta ni rutas anidadas, incluso si pertenecen a servidores
+distintos. OManager genera `addons_path` internamente, incluyendo la carpeta
+del repositorio y su padre; no hace falta escribirlo en `odoo.conf`. Los
+despliegues anteriores mantienen sus rutas originales. El límite conjunto es
+de 300 MiB y 40 000 archivos, incluido `.git`; cada clonación tiene un tiempo
+máximo de 180 segundos y no se admiten enlaces simbólicos en los repositorios.
+
+No hay reintento, borrado ni limpieza automática de despliegues
+fallidos: pueden quedar contenedores, redes y volúmenes parciales. Revisa
+sus identificadores antes de cualquier intervención manual. No es apto aún
+para producción ni incluye backups; el aprovisionador necesita el socket de
+Docker y sus privilegios equivalen a administración del host. No ejecutes
+varias réplicas del aprovisionador.
+
+En **Proyectos → Claves para repositorios privados** puedes generar una clave
+por repositorio. Copia únicamente la clave pública a GitHub, en Settings →
+Deploy keys → Add deploy key, dejando desactivada la opción de escritura. La
+clave privada se cifra antes de guardarse en PostgreSQL; OManager aún no
+comprueba la autorización en GitHub ni utiliza la clave para clonar. Tampoco
+dispone todavía de funciones de rotación o eliminación desde la interfaz.
+
+La sesión ahora se limita a `/api` para autenticar las rutas de proyectos. Si
+una sesión anterior solo puede acceder a `/api/auth`, cierra sesión y vuelve
+a iniciar sesión.
 
 ## Pruebas
 

@@ -20,7 +20,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         app.state.engine.dispose()
 
     app = FastAPI(
-        title="CODEFAS Manager API",
+        title="OManager API",
         docs_url=None,
         redoc_url=None,
         openapi_url=None,

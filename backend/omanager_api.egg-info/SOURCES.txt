@@ -11,9 +11,9 @@ app/settings.py
 app/routers/__init__.py
 app/routers/auth.py
 app/routers/health.py
-codefas_manager_api.egg-info/PKG-INFO
-codefas_manager_api.egg-info/SOURCES.txt
-codefas_manager_api.egg-info/dependency_links.txt
-codefas_manager_api.egg-info/requires.txt
-codefas_manager_api.egg-info/top_level.txt
+omanager_api.egg-info/PKG-INFO
+omanager_api.egg-info/SOURCES.txt
+omanager_api.egg-info/dependency_links.txt
+omanager_api.egg-info/requires.txt
+omanager_api.egg-info/top_level.txt
 tests/test_auth.py

@@ -81,3 +81,24 @@ def test_password_hash_is_not_reversible() -> None:
     assert hashed != "a-long-test-password"
     assert verify_password("a-long-test-password", hashed)
     assert not verify_password("wrong-password", hashed)
+
+
+def test_local_origin_rejects_other_hosts() -> None:
+    settings = Settings(
+        database_url="sqlite://",
+        database_name="test",
+        database_user="test",
+        database_password=SecretStr("test"),
+        jwt_secret=SecretStr("t" * 48),
+        bootstrap_admin_email="admin@example.com",
+        bootstrap_admin_password=SecretStr("not-used-for-this-test-password"),
+        public_origin="http://localhost:84",
+        cookie_secure=True,
+    )
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+
+    with TestClient(create_app(settings, engine), base_url=settings.public_origin) as client:
+        payload = {"email": "admin@example.com", "password": "incorrect-password"}
+        assert client.post("/api/auth/login", json=payload, headers={"Origin": "http://127.0.0.1:84"}).status_code == 403
+        assert client.post("/api/auth/login", json=payload, headers={"Origin": settings.public_origin}).status_code == 401

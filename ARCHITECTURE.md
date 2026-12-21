@@ -1,19 +1,18 @@
 # Arquitectura
 
-## Topología objetivo
+## Topología de Fase 1
 
 ```text
-Navegador --HTTPS--> Nginx Proxy Manager --HTTP :82--> Nginx de Manager
-                                                       |             |
-                                                       v             v
-                                                Frontend Next.js  API FastAPI
-                                                                      |
-                                                                      v
-                                                            PostgreSQL administrativo
+Navegador --HTTP localhost:84--> Nginx de Manager --> Frontend Next.js
+                                        |
+                                        +-----------> API FastAPI --> PostgreSQL administrativo
 
 Agente local --GET only--> Docker Socket Proxy --> Docker Engine
 Redis: reservado para tareas asíncronas futuras
 ```
+
+La configuración anterior con Nginx Proxy Manager y HTTPS permanece disponible
+como alternativa; no es necesaria para el acceso local.
 
 ## Límites de responsabilidad
 
@@ -25,30 +24,55 @@ Redis: reservado para tareas asíncronas futuras
   en esta fase solo verifica disponibilidad mediante Docker SDK.
 - **Socket Proxy:** expone al agente únicamente endpoints HTTP GET habilitados.
   `POST=0` es la barrera principal para bloquear operaciones de escritura.
-- **PostgreSQL del administrador:** almacena configuración, estado de
-  descubrimiento y auditoría; permanece en red privada y separado de los
-  PostgreSQL de clientes.
-- **Nginx Proxy Manager:** mantiene entrada pública y TLS para el dominio.
-- **Nginx de Manager:** imagen oficial, proxy a frontend/API; publica el puerto
-  80 del contenedor solo en `172.18.0.1:82` del host para el upstream NPM.
+- **PostgreSQL del administrador:** almacena los usuarios y, en el futuro,
+  la configuración y auditoría; almacena claves privadas SSH cifradas y
+  permanece en red privada y separado de los PostgreSQL de clientes.
+- **Nginx Proxy Manager:** alternativa existente para entrada pública y TLS.
+- **Nginx de Manager:** imagen oficial, proxy a frontend/API; la configuración
+  local publica el puerto 80 del contenedor solo en `127.0.0.1:84`.
 
 ## Redes y persistencia inicial
 
 Compose define una red privada para frontend, API y PostgreSQL, y una red
 aislada para agente y Socket Proxy. El agente no publica puertos; el Socket
 Proxy no comparte red con el backend o frontend. Solo Nginx publica un puerto,
-ligado al gateway Docker usado por NPM. PostgreSQL y Redis usan volúmenes
-persistentes. Nginx Proxy Manager gestiona certificados, renovación y HTTPS.
+ligado a loopback en la configuración local. PostgreSQL y Redis usan volúmenes
+persistentes. En la alternativa con NPM, este gestiona certificados y HTTPS.
 
-## Evolución
+## Evolución prevista
 
-La API y el agente se ejecutan como servicios independientes. El agente aún no
-envía inventario a la API; el contrato de reportes se definirá al implementar
-descubrimiento. No se implementa todavía transporte remoto.
+La prioridad es crear y administrar instalaciones nuevas, no descubrir o
+importar las existentes. Manager deberá registrar explícitamente las
+relaciones entre sus instancias Odoo, PostgreSQL, bases, dominios y entornos,
+incluyendo varias bases por instancia y clientes aislados.
 
-## Flujo de descubrimiento futuro
+El acceso local autenticado no depende de Nginx Proxy Manager. La alternativa
+independiente para acceso remoto seguro está pendiente. La API y el agente
+continúan separados; el agente no ejecuta operaciones de creación ni existe
+transporte remoto.
 
-El agente obtendrá inventario de solo lectura; el backend validará y registrará
-cada ejecución; la interfaz presentará estado y evidencia. La clasificación y
-relaciones serán inferencias con confianza explícita y correcciones manuales
-guardadas en la base interna, nunca en los recursos observados.
+La creación inicial usa el aprovisionador separado descrito abajo. No se
+habilitan comandos arbitrarios ni se administran recursos existentes.
+
+## Aprovisionamiento inicial
+
+Según D-010, el aprovisionador separado consume trabajos persistidos por la
+API y accede directamente al motor Docker; el proxy de descubrimiento sigue en
+solo lectura. Crea para cada proyecto una red, tres volúmenes y contenedores
+Odoo 19 y PostgreSQL 16, y publica Odoo únicamente en un puerto loopback.
+Clona repositorios públicos HTTPS sin submódulos ni credenciales. Un proxy
+local limita cada clonación al servidor solicitado y a direcciones públicas
+resueltas antes de conectarse. Los repositorios nuevos se guardan bajo
+`public/<versión>/<propietario>/<repositorio>` dentro del volumen de addons;
+se conserva la estructura anterior de los despliegues existentes. Odoo no
+busca addons recursivamente: OManager configura internamente las rutas de
+cada repositorio y su carpeta padre. Los identificadores de recursos se
+registran en la base administrativa; los fallos se informan sin borrar datos.
+
+El acceso al motor confiere privilegios importantes sobre el host y no queda
+aislado por etiquetas o nombres. La configuración y contraseña se cifran en
+la base y se entregan a los contenedores mediante archivos en tmpfs. El
+aprovisionador los vuelve a suministrar tras reinicios. Se ejecuta una sola
+instancia del aprovisionador; la recuperación de trabajos interrumpidos es
+manual. Todavía faltan auditoría completa, recuperación automatizada,
+repositorios privados y validación para producción.

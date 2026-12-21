@@ -1,15 +1,18 @@
-# CODEFAS Manager
+# OManager
 
-CODEFAS Manager es una plataforma para descubrir y administrar infraestructura
-Odoo Community. La Fase 1 proporciona API, autenticación, interfaz inicial y un
-agente de solo lectura listo para comprobar el Socket Proxy; aún no implementa
-descubrimiento de inventario.
+OManager es una plataforma para crear y administrar instalaciones
+nuevas de Odoo, independiente de Portainer. La Fase 1 proporciona API,
+autenticación, interfaz inicial y un agente de solo lectura. Una primera
+implementación local permite desplegar proyectos nuevos con Odoo 19,
+PostgreSQL 16 y addons de repositorios públicos HTTPS.
+La compatibilidad con Odoo Enterprise está prevista para el futuro y todavía
+no se ha implementado ni validado.
 
 ## Inicio
 
-Si ya existe `.env`, consérvalo y añade los valores faltantes desde
-`.env.example`; no lo sobrescribas. Define una contraseña inicial única para el
-administrador y genera un secreto JWT con `openssl rand -hex 32`.
+Para acceso local, configura `.env` a partir de `.env.example` con credenciales
+únicas. Si ya existe, consérvalo y añade los valores faltantes; no lo
+sobrescribas. Genera un secreto JWT con `openssl rand -hex 32`.
 
 ```sh
 docker compose config --quiet
@@ -17,11 +20,15 @@ docker compose up -d --build
 docker compose ps
 ```
 
-Nginx Proxy Manager mantiene el HTTPS público. Configura su proxy host para
-`omanager.codefasperu.com` hacia `http://172.18.0.1:82`; el backend, frontend,
-PostgreSQL y el agente no publican puertos en el host. Consulta
-[DEVELOPMENT.md](DEVELOPMENT.md) para detalles y [SECURITY.md](SECURITY.md)
-antes de desplegar.
+Abre `http://localhost:84` en la misma máquina. El panel requiere autenticación
+y permite configurar proyectos, desplegarlos y abrir Odoo en un puerto local.
+Los repositorios privados, backups y la recuperación automática de fallos
+aún no están disponibles. El aprovisionador tiene acceso directo al socket
+Docker y privilegios importantes sobre el host; la implementación no está
+validada para producción. El backend,
+frontend, PostgreSQL y el agente no publican puertos en el host. Consulta
+[DEVELOPMENT.md](DEVELOPMENT.md) para acceso local y la configuración opcional
+existente con Nginx Proxy Manager, y [SECURITY.md](SECURITY.md) antes de desplegar.
 
 ## Documentación del proyecto
 

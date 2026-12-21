@@ -3,8 +3,8 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-codefas_manager}
-      POSTGRES_USER: ${POSTGRES_USER:-codefas_manager}
+      POSTGRES_DB: ${POSTGRES_DB:-omanager}
+      POSTGRES_USER: ${POSTGRES_USER:-omanager}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -53,15 +53,16 @@ services:
       context: ./backend
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-codefas_manager}
-      POSTGRES_USER: ${POSTGRES_USER:-codefas_manager}
+      POSTGRES_DB: ${POSTGRES_DB:-omanager}
+      POSTGRES_USER: ${POSTGRES_USER:-omanager}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       DATABASE_HOST: postgres
       DATABASE_PORT: "5432"
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:?Set SECRETS_ENCRYPTION_KEY in .env}
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:?Set BOOTSTRAP_ADMIN_EMAIL in .env}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:?Set BOOTSTRAP_ADMIN_PASSWORD in .env}
-      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-https://omanager.codefasperu.com}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:84}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
     depends_on:
       postgres:
@@ -117,11 +118,35 @@ services:
       retries: 5
       start_period: 10s
 
+  provisioner:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.provisioner
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-omanager}
+      POSTGRES_USER: ${POSTGRES_USER:-omanager}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:?Set SECRETS_ENCRYPTION_KEY in .env}
+    depends_on:
+      backend:
+        condition: service_healthy
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /workspace:size=768m,mode=0700
+    networks:
+      - manager_internal
+
   nginx:
     image: nginx:1.29-alpine
     restart: unless-stopped
     ports:
-      - "${MANAGER_PROXY_BIND_IP:-172.18.0.1}:${MANAGER_HTTP_PORT:-82}:80"
+      - "${MANAGER_PROXY_BIND_IP:-127.0.0.1}:${MANAGER_HTTP_PORT:-84}:80"
     volumes:
       - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./infra/nginx/templates/manager-http.conf:/etc/nginx/conf.d/default.conf:ro

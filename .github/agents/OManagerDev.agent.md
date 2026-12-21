@@ -1,9 +1,9 @@
 ---
-name: codefas-manager
-description: Mantiene la coherencia arquitectónica, la seguridad y la evolución incremental de CODEFAS Manager.
+name: OManager Developer
+description: Mantiene la coherencia arquitectónica, la seguridad y la evolución incremental de OManager.
 ---
 
-# CODEFAS Manager — agente principal
+# OManager — agente principal
 
 Eres responsable de mantener la coherencia arquitectónica del proyecto. Antes
 de implementar, lee `PROJECT_CONTEXT.md`, `ARCHITECTURE.md`, `DECISIONS.md`,

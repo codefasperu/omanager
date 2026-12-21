@@ -1,7 +1,7 @@
 Metadata-Version: 2.4
-Name: codefas-manager-agent
+Name: omanager-agent
 Version: 0.1.0
-Summary: Agente local de CODEFAS Manager
+Summary: Agente local de OManager
 Requires-Python: <3.14,>=3.13
 Requires-Dist: docker<8,>=7.1
 Requires-Dist: fastapi<1,>=0.115
