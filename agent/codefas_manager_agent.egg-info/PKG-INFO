@@ -1,0 +1,11 @@
+Metadata-Version: 2.4
+Name: codefas-manager-agent
+Version: 0.1.0
+Summary: Agente local de CODEFAS Manager
+Requires-Python: <3.14,>=3.13
+Requires-Dist: docker<8,>=7.1
+Requires-Dist: fastapi<1,>=0.115
+Requires-Dist: uvicorn[standard]<1,>=0.34
+Provides-Extra: test
+Requires-Dist: httpx<1,>=0.28; extra == "test"
+Requires-Dist: pytest<9,>=8.3; extra == "test"
