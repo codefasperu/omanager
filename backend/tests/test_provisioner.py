@@ -1,11 +1,15 @@
 import tarfile
+import json
+import base64
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from cryptography.fernet import Fernet
 
-from app.provisioner import ProvisionError, clone_repositories, create_addons_archive, get_owned_container, public_addresses, public_git_proxy, render_odoo_config, upload_secret
+from app.models import DatabaseOperation, Deployment
+from app.provisioner import ODOO_DATABASE_CREATE_SCRIPT, ProvisionError, clone_repositories, create_addons_archive, create_project_database, create_sso_addon_archive, get_owned_container, list_project_database_users, list_project_databases, public_addresses, public_git_proxy, render_odoo_config, restart_odoo_with_secrets, upload_secret
 
 
 def test_secret_delivery_and_configuration() -> None:
@@ -54,6 +58,41 @@ def test_secret_delivery_and_configuration() -> None:
     assert b"/mnt/extra-addons/public/19.0/oca,/mnt/extra-addons/public/19.0/oca/web,/mnt/extra-addons/public/19.0/oca/contract" in config
     legacy = render_odoo_config(b"[options]\n", b"database-secret", "project-postgres", repos, "19.0", "legacy")
     assert b"/mnt/extra-addons/repo0,/mnt/extra-addons/repo1" in legacy
+    sso_config = render_odoo_config(b"[options]\nserver_wide_modules = base,web\n", b"database-secret", "project-postgres", repos, "19.0", "legacy", enable_sso=True)
+    assert b"/mnt/extra-addons" in sso_config
+    assert b"server_wide_modules = base,web,omanager_sso" in sso_config
+    assert sso_config.count(b"server_wide_modules") == 1
+
+
+def test_sso_addon_is_packed_into_managed_addons(tmp_path: Path) -> None:
+    archive_path = tmp_path / "omanager-sso.tar"
+    create_sso_addon_archive(archive_path)
+    with tarfile.open(archive_path) as archive:
+        assert "omanager_sso/__manifest__.py" in archive.getnames()
+        assert "omanager_sso/controllers/main.py" in archive.getnames()
+
+
+def test_odoo_restart_restores_tmpfs_secrets_after_restart(monkeypatch: pytest.MonkeyPatch) -> None:
+    events = []
+
+    class Container:
+        def restart(self, timeout):
+            events.append(("restart", timeout))
+
+    def upload(_container, name, content):
+        events.append(("upload", name, content))
+
+    monkeypatch.setattr("app.provisioner.upload_secret", upload)
+    monkeypatch.setattr("app.provisioner.wait_healthy", lambda _container, label: events.append(("healthy", label)))
+
+    restart_odoo_with_secrets(Container(), b"signing-key", b"odoo-config")
+
+    assert events == [
+        ("restart", 15),
+        ("upload", "sso-secret", b"signing-key"),
+        ("upload", "odoo.conf", b"odoo-config"),
+        ("healthy", "Odoo con acceso seguro"),
+    ]
 
 
 def test_clones_use_validated_public_url_without_shell(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -151,3 +190,120 @@ def test_container_identity_requires_deployment_and_role() -> None:
     assert get_owned_container(client, "id", deployment_id, "odoo") is container
     with pytest.raises(ProvisionError):
         get_owned_container(client, "id", deployment_id, "postgres")
+
+
+def test_database_inventory_uses_fixed_postgres_query_and_decodes_names() -> None:
+    calls = []
+
+    class Container:
+        def exec_run(self, command, demux):
+            calls.append((command, demux))
+            return 0, (b"cHJvZHVjdGlvbg==\n", b"")
+
+    assert list_project_databases(Container()) == ["production"]
+    assert calls[0][0][0:6] == ["psql", "-X", "-w", "-U", "odoo", "-d"]
+    assert "pg_database" in calls[0][0][-1]
+    assert "DROP" not in calls[0][0][-1]
+
+
+def test_database_user_inventory_is_active_internal_only() -> None:
+    calls = []
+    users = json.dumps([8, "Support User", "support@example.com"]).encode()
+
+    class Container:
+        def exec_run(self, command, demux):
+            calls.append(command)
+            if command[command.index("-d") + 1] == "postgres":
+                return 0, (base64.b64encode(b"production") + b"\n", b"")
+            return 0, (base64.b64encode(users) + b"\n", b"")
+
+    assert list_project_database_users(Container(), "production") == [
+        {"id": 8, "name": "Support User", "login": "support@example.com"},
+    ]
+    user_query = calls[-1][-1]
+    assert "u.active AND NOT u.share AND u.id > 1" in user_query
+    assert "password" not in user_query
+    assert calls[-1][calls[-1].index("-d") + 1] == "production"
+    with pytest.raises(ProvisionError):
+        list_project_database_users(Container(), "--help")
+
+
+def test_database_creation_uses_encrypted_payload_and_fixed_odoo_request() -> None:
+    assert '"phone": ""' in ODOO_DATABASE_CREATE_SCRIPT
+    assert '"demo":' not in ODOO_DATABASE_CREATE_SCRIPT
+    encryption_key = Fernet.generate_key()
+    cipher = Fernet(encryption_key)
+    admin_password = "a-secret-initial-password"
+    payload = {"name": "production", "admin_email": "admin@example.com", "admin_password": admin_password}
+    operation = DatabaseOperation(
+        kind="create",
+        database_name="production",
+        encrypted_payload=cipher.encrypt(json.dumps(payload).encode()),
+    )
+    deployment = Deployment(
+        encrypted_config=cipher.encrypt(b"[options]\nadmin_passwd = master-secret\n"),
+    )
+    transferred = []
+    created = [False]
+    execution_commands = []
+
+    class Socket:
+        def settimeout(self, _timeout):
+            pass
+
+        def sendall(self, value):
+            transferred.append(value)
+
+        def shutdown(self, _mode):
+            pass
+
+        def recv(self, _size):
+            return b""
+
+    class Stream:
+        _sock = Socket()
+        _response = SimpleNamespace(close=lambda: None)
+
+        def close(self):
+            pass
+
+    class DockerApi:
+        def exec_create(self, _identifier, command, stdin):
+            execution_commands.append(command)
+            assert stdin is True
+            return {"Id": "upload"}
+
+        def exec_start(self, _identifier, socket):
+            assert socket is True
+            return Stream()
+
+        def exec_inspect(self, _identifier):
+            return {"ExitCode": 0}
+
+    class Postgres:
+        def exec_run(self, command, demux):
+            assert demux is True
+            if command[-1].startswith("SELECT replace("):
+                output = base64.b64encode(b"production") + b"\n" if created[0] else b""
+            else:
+                output = b"installed\n"
+            return 0, (output, b"")
+
+    class Odoo:
+        id = "odoo-container"
+        client = SimpleNamespace(api=DockerApi())
+
+        def exec_run(self, command, demux):
+            execution_commands.append(command)
+            assert demux is True
+            created[0] = True
+            return 0, (b"", b"")
+
+    result = create_project_database(Postgres(), Odoo(), deployment, operation, cipher)
+
+    assert result == ["production"]
+    assert len(execution_commands) == 2
+    assert execution_commands[1] == ["python3", "-c", ODOO_DATABASE_CREATE_SCRIPT]
+    assert admin_password not in repr(execution_commands)
+    assert b"admin_password" in transferred[0]
+    assert admin_password.encode() in transferred[0]

@@ -132,6 +132,7 @@ def test_deployment_validates_permissions_config_and_protects_secrets() -> None:
         assert client.post(f"/api/projects/{project_id}/deploy", json={**payload, "master_password": secret + "\u2028db_host = evil"}, headers=origin).status_code == 422
         assert client.post(f"/api/projects/{project_id}/deploy", json={**payload, "master_password": " " + secret}, headers=origin).status_code == 422
         assert client.post(f"/api/projects/{project_id}/deploy", json={**payload, "odoo_config": "[options]\nxmlrpc_port = 9999"}, headers=origin).status_code == 422
+        assert client.post(f"/api/projects/{project_id}/deploy", json={**payload, "odoo_config": "[options]\nserver_wide_modules = web"}, headers=origin).status_code == 422
         created = client.post(f"/api/projects/{project_id}/deploy", json=payload, headers=origin)
         assert created.status_code == 202
         assert secret not in created.text
@@ -144,6 +145,10 @@ def test_deployment_validates_permissions_config_and_protects_secrets() -> None:
             cipher = Fernet(settings.secrets_encryption_key.get_secret_value().encode())
             assert secret.encode() in cipher.decrypt(deployment.encrypted_config)
             assert len(cipher.decrypt(deployment.encrypted_db_password)) > 20
+            assert deployment.encrypted_sso_secret is not None
+            sso_secret = cipher.decrypt(deployment.encrypted_sso_secret)
+            assert len(sso_secret) == 32
+            assert sso_secret not in created.text.encode()
         assert client.post("/api/auth/logout", headers=origin).status_code == 204
         assert client.post("/api/auth/login", json={"email": "client@example.com", "password": "test-password"}, headers=origin).status_code == 200
         assert client.post(f"/api/projects/{second_id}/deploy", json=payload, headers=origin).status_code == 403

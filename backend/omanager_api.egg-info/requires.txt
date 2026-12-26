@@ -1,4 +1,6 @@
 alembic<2,>=1.15
+cryptography<47,>=44
+docker<8,>=7.1
 email-validator<3,>=2.2
 fastapi<1,>=0.115
 psycopg[binary]<4,>=3.2

@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, LargeBinary, String, Uuid, func
+from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Uuid, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -66,6 +66,9 @@ class DeployKey(Base):
 
 class Deployment(Base):
     __tablename__ = "deployments"
+    __table_args__ = (
+        CheckConstraint("sso_bridge_status IN ('pending', 'ready', 'failed')", name="ck_deployments_sso_bridge_status"),
+    )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), nullable=False, unique=True)
@@ -82,6 +85,44 @@ class Deployment(Base):
     odoo_volume: Mapped[str | None] = mapped_column(String(128))
     addons_volume: Mapped[str | None] = mapped_column(String(128))
     addons_layout: Mapped[str] = mapped_column(String(16), nullable=False, default="legacy", server_default="legacy")
+    encrypted_sso_secret: Mapped[bytes | None] = mapped_column(LargeBinary)
+    sso_bridge_status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending", server_default="pending")
+    sso_bridge_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    sso_bridge_error: Mapped[str | None] = mapped_column(String(250))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
     project: Mapped[Project] = relationship(back_populates="deployment")
+
+
+class DatabaseOperation(Base):
+    __tablename__ = "database_operations"
+    __table_args__ = (
+        CheckConstraint("kind IN ('list', 'create', 'users')", name="ck_database_operations_kind"),
+        CheckConstraint("status IN ('queued', 'running', 'completed', 'failed')", name="ck_database_operations_status"),
+        Index("ix_database_operations_deployment_status", "deployment_id", "status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    deployment_id: Mapped[UUID] = mapped_column(ForeignKey("deployments.id", ondelete="CASCADE"), nullable=False)
+    requested_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="queued")
+    database_name: Mapped[str | None] = mapped_column(String(63))
+    encrypted_payload: Mapped[bytes | None] = mapped_column(LargeBinary)
+    encrypted_result: Mapped[bytes | None] = mapped_column(LargeBinary)
+    result: Mapped[list | None] = mapped_column(JSON)
+    error: Mapped[str | None] = mapped_column(String(250))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+
+
+class DatabaseAccessAudit(Base):
+    __tablename__ = "database_access_audit"
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    deployment_id: Mapped[UUID] = mapped_column(ForeignKey("deployments.id", ondelete="CASCADE"), nullable=False)
+    requested_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    ticket_id: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)
+    database_name: Mapped[str] = mapped_column(String(63), nullable=False)
+    odoo_user_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

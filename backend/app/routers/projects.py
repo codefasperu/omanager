@@ -94,6 +94,7 @@ def deploy_project(
         stage="En espera del aprovisionador",
         encrypted_config=cipher.encrypt(config.encode("utf-8")),
         encrypted_db_password=cipher.encrypt(secrets.token_urlsafe(32).encode("ascii")),
+        encrypted_sso_secret=cipher.encrypt(secrets.token_bytes(32)),
         addons_layout="public-v1",
         requested_by=user.id,
     )

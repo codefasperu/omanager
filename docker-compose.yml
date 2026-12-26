@@ -1,7 +1,6 @@
 services:
   postgres:
     image: postgres:16-alpine
-    restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-omanager}
       POSTGRES_USER: ${POSTGRES_USER:-omanager}
@@ -18,7 +17,6 @@ services:
 
   redis:
     image: redis:7.4-alpine
-    restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis_data:/data
@@ -32,7 +30,6 @@ services:
 
   socket-proxy:
     image: tecnativa/docker-socket-proxy:0.3.0
-    restart: unless-stopped
     environment:
       POST: "0"
       CONTAINERS: "1"
@@ -51,7 +48,6 @@ services:
   backend:
     build:
       context: ./backend
-    restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-omanager}
       POSTGRES_USER: ${POSTGRES_USER:-omanager}
@@ -83,7 +79,6 @@ services:
   frontend:
     build:
       context: ./frontend
-    restart: unless-stopped
     environment:
       NODE_ENV: production
       NEXT_TELEMETRY_DISABLED: "1"
@@ -99,7 +94,6 @@ services:
   agent:
     build:
       context: ./agent
-    restart: unless-stopped
     environment:
       DOCKER_HOST: tcp://socket-proxy:2375
     depends_on:
@@ -122,7 +116,6 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile.provisioner
-    restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-omanager}
       POSTGRES_USER: ${POSTGRES_USER:-omanager}
@@ -144,7 +137,6 @@ services:
 
   nginx:
     image: nginx:1.29-alpine
-    restart: unless-stopped
     ports:
       - "${MANAGER_PROXY_BIND_IP:-127.0.0.1}:${MANAGER_HTTP_PORT:-84}:80"
     volumes:

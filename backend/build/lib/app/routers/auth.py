@@ -11,6 +11,7 @@ from app.models import User
 from app.schemas import LoginRequest, LoginResponse, UserResponse
 from app.security import (
     SESSION_COOKIE,
+    SESSION_COOKIE_PATH,
     create_access_token,
     decode_access_token,
     dummy_password_hash,
@@ -68,6 +69,13 @@ def login(
         )
 
     token = create_access_token(user.id, settings)
+    response.delete_cookie(
+        key=SESSION_COOKIE,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="strict",
+        path="/api/auth",
+    )
     response.set_cookie(
         key=SESSION_COOKIE,
         value=token,
@@ -75,7 +83,7 @@ def login(
         httponly=True,
         secure=settings.cookie_secure,
         samesite="strict",
-        path="/api/auth",
+        path=SESSION_COOKIE_PATH,
     )
     return LoginResponse(user=UserResponse.model_validate(user))
 
@@ -92,6 +100,13 @@ def logout(
     _user: User = Depends(get_current_user),
 ) -> Response:
     settings: Settings = request.app.state.settings
+    response.delete_cookie(
+        key=SESSION_COOKIE,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="strict",
+        path=SESSION_COOKIE_PATH,
+    )
     response.delete_cookie(
         key=SESSION_COOKIE,
         httponly=True,

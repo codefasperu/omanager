@@ -1,125 +1,30 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
-import Dashboard from "./dashboard";
-
-type User = {
-  id: string;
-  email: string;
-  role: string;
-  is_active: boolean;
-};
-
-type ViewState = "loading" | "signed_out" | "authenticated" | "unavailable";
+import Link from "next/link";
+import { useState } from "react";
+import type { FormEvent } from "react";
+import { useAuth } from "./auth-context";
 
 export default function HomePage() {
-  const [view, setView] = useState<ViewState>("loading");
-  const [user, setUser] = useState<User | null>(null);
+  const { status, error, login, clearError } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    fetch("/api/auth/me", { cache: "no-store" })
-      .then(async (response) => {
-        if (response.status === 401) {
-          if (active) setView("signed_out");
-          return;
-        }
-        if (!response.ok) throw new Error("No se pudo consultar la sesión.");
-        const currentUser = (await response.json()) as User;
-        if (active) {
-          setUser(currentUser);
-          setView("authenticated");
-        }
-      })
-      .catch(() => {
-        if (active) setView("unavailable");
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError("");
     setSubmitting(true);
-    try {
-      const response = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
-      const body = (await response.json().catch(() => ({}))) as {
-        detail?: string;
-        user?: User;
-      };
-      if (!response.ok || !body.user) {
-        setError(response.status === 401 ? "Correo o contraseña incorrectos." : body.detail ?? "No se pudo iniciar sesión.");
-        return;
-      }
-      setUser(body.user);
-      setPassword("");
-      setView("authenticated");
-    } catch {
-      setError("No se pudo conectar con el servidor. Inténtalo nuevamente.");
-    } finally {
-      setSubmitting(false);
-    }
+    if (await login(email, password)) setPassword("");
+    setSubmitting(false);
   }
 
-  async function handleLogout() {
-    setError("");
-    try {
-      const response = await fetch("/api/auth/logout", { method: "POST" });
-      if (!response.ok) {
-        setError("No se pudo cerrar la sesión.");
-        return;
-      }
-      setUser(null);
-      setView("signed_out");
-    } catch {
-      setError("No se pudo conectar con el servidor.");
-    }
-  }
-
-  if (view === "loading") {
+  if (status === "authenticated") {
     return (
-      <main className="grid min-h-screen place-items-center text-sm text-slate-400" aria-live="polite">
-        Verificando sesión…
-      </main>
-    );
-  }
-
-  if (view === "unavailable") {
-    return (
-      <main className="grid min-h-screen place-items-center px-6">
-        <section className="max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-8 text-center shadow-2xl">
-          <p className="text-sm font-medium uppercase tracking-[0.2em] text-cyan-400">OManager</p>
-          <h1 className="mt-4 text-2xl font-semibold text-white">Servicio temporalmente no disponible</h1>
-          <p className="mt-3 text-sm leading-6 text-slate-400">
-            No fue posible verificar la sesión con la API. Comprueba el estado de los servicios e inténtalo nuevamente.
-          </p>
-          <button
-            className="mt-6 rounded-lg bg-cyan-400 px-4 py-2 font-semibold text-slate-950 hover:bg-cyan-300"
-            onClick={() => window.location.reload()}
-          >
-            Reintentar
-          </button>
-        </section>
-      </main>
-    );
-  }
-
-  if (view === "authenticated" && user) {
-    return (
-      <>
-        <Dashboard email={user.email} role={user.role} onLogout={handleLogout} />
-        {error && <p className="fixed bottom-4 right-4 rounded-lg bg-slate-900 p-4 text-sm text-rose-300" role="alert">{error}</p>}
-      </>
+      <section>
+        <h1 className="text-2xl font-semibold text-white">Resumen</h1>
+        <p className="mt-2 text-sm text-slate-400">Tus proyectos Odoo, reunidos en un solo lugar.</p>
+        <Link href="/projects" className="mt-5 inline-block rounded-lg bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950">Ver proyectos</Link>
+      </section>
     );
   }
 
@@ -141,7 +46,7 @@ export default function HomePage() {
               autoComplete="username"
               required
               value={email}
-              onChange={(event) => setEmail(event.target.value)}
+              onChange={(event) => { setEmail(event.target.value); clearError(); }}
             />
           </label>
           <label className="block text-sm text-slate-300">
@@ -153,7 +58,7 @@ export default function HomePage() {
               autoComplete="current-password"
               required
               value={password}
-              onChange={(event) => setPassword(event.target.value)}
+              onChange={(event) => { setPassword(event.target.value); clearError(); }}
             />
           </label>
           {error && <p className="text-sm text-rose-300" role="alert">{error}</p>}

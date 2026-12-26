@@ -79,12 +79,29 @@ comprueba que puede llegar al Docker Socket Proxy. Los administradores pueden
 guardar borradores con versiones y URL HTTPS de repositorios públicos, por
 ejemplo `https://github.com/OCA/web.git` o una URL pública de GitLab. También
 siguen admitidas las referencias antiguas `propietario/repositorio` de GitHub.
-Al elegir **Desplegar**, indica un puerto local libre, una contraseña
+Al elegir **Crear instancia**, indica un puerto local libre, una contraseña
 maestra de Odoo y el contenido de `odoo.conf` con una única sección `[options]`.
 No incluyas contraseñas en la configuración; OManager establece las opciones
 de conexión, rutas de addons y puerto. Guarda la contraseña maestra de forma
 segura. El despliegue clona repositorios públicos y crea recursos nuevos.
-El estado y acceso a `http://localhost:PUERTO` aparecen en el proyecto.
+El estado y el acceso a `http://localhost:PUERTO` aparecen en el proyecto.
+Dentro de un proyecto con instancia disponible, **Producción** lista las bases
+no-template de su PostgreSQL administrado y permite solicitar la creación de
+una base Odoo nueva con correo y contraseña inicial. Las operaciones se
+procesan en segundo plano; la contraseña se cifra en la cola y se elimina al
+terminar. No se crean bases en servicios externos. Una creación que falle
+después de crear la base puede requerir revisión manual y no se elimina
+automáticamente. No se implementan aún bases de prueba ni neutralización. El
+acceso SSO permite entrar como administrador o elegir un
+usuario interno activo sin pedir su contraseña. Los tickets son firmados,
+expiran en 60 segundos, son de un solo uso y generan una auditoría. La lista
+de usuarios se cifra mientras permanece en la cola administrativa. El addon
+está desplegado en la instancia actual y el acceso administrador se validó en
+el navegador; falta validar la selección de otro usuario y rechazos de tickets
+vencidos/reutilizados.
+La lista está disponible en `/projects`; cada proyecto usa su identificador
+UUID en `/projects/{id}`, con producción en esa ruta y bases de prueba en
+`/projects/{id}/testing`. Las rutas también verifican la sesión autenticada.
 
 Solo están admitidos Odoo 19.0, PostgreSQL 16 y repositorios públicos HTTPS,
 sin credenciales, parámetros, redirecciones ni submódulos. Los servidores deben
@@ -107,12 +124,10 @@ para producción ni incluye backups; el aprovisionador necesita el socket de
 Docker y sus privilegios equivalen a administración del host. No ejecutes
 varias réplicas del aprovisionador.
 
-En **Proyectos → Claves para repositorios privados** puedes generar una clave
-por repositorio. Copia únicamente la clave pública a GitHub, en Settings →
-Deploy keys → Add deploy key, dejando desactivada la opción de escritura. La
-clave privada se cifra antes de guardarse en PostgreSQL; OManager aún no
-comprueba la autorización en GitHub ni utiliza la clave para clonar. Tampoco
-dispone todavía de funciones de rotación o eliminación desde la interfaz.
+La interfaz simplificada no muestra la pantalla de claves para repositorios
+privados. La generación de claves existente aún no comprueba autorizaciones ni
+se utiliza para clonar; los repositorios privados no están habilitados para
+despliegues.
 
 La sesión ahora se limita a `/api` para autenticar las rutas de proyectos. Si
 una sesión anterior solo puede acceder a `/api/auth`, cierra sesión y vuelve

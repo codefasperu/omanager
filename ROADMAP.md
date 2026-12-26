@@ -74,7 +74,17 @@ del primer acceso local; no es requisito para visualizar el panel.
       públicos o privados y sus ramas para cada proyecto.
 - [ ] Publicar el acceso de cada proyecto solo en un puerto local.
 - [ ] Crear y listar múltiples bases dentro de una instancia administrada,
-      conservando sus relaciones con Odoo y PostgreSQL.
+      conservando sus relaciones con Odoo y PostgreSQL. La primera versión ya
+      encola el inventario y la creación para despliegues propios; el inventario
+      real ya se validó en el navegador. Falta validar una creación de extremo
+      a extremo antes de marcarlo.
+- [ ] Habilitar acceso auditado a bases de producción como administrador o
+      usuario interno activo. El addon y la UI están desplegados en el entorno
+      actual, y el acceso administrador se validó en vivo. Falta probar la
+      selección de otro usuario y tickets vencidos/reutilizados.
+- La interfaz de proyectos muestra secciones de producción y bases de prueba;
+  la lógica y neutralización de bases de prueba siguen pendientes y no se
+  representan con datos ficticios.
 - [ ] Mostrar estado real, errores y progreso de operaciones; definir
       recuperación ante fallos parciales y prevenir cambios fuera del alcance.
       La implementación inicial registra etapas y errores, pero la recuperación

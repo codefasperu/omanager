@@ -7,6 +7,7 @@ from pwdlib import PasswordHash
 from app.settings import Settings
 
 SESSION_COOKIE = "omanager_session"
+SESSION_COOKIE_PATH = "/api"
 password_hash = PasswordHash.recommended()
 _DUMMY_PASSWORD_HASH = password_hash.hash("not-a-real-manager-password")
 

@@ -79,6 +79,9 @@ class DeploymentResponse(BaseModel):
     port: int
     status: Literal["queued", "running", "ready", "failed", "interrupted", "stopped"]
     stage: str
+    sso_bridge_status: Literal["pending", "ready", "failed"]
+    sso_bridge_version: int
+    sso_bridge_error: str | None
     created_at: datetime
     updated_at: datetime
 
@@ -120,13 +123,52 @@ class DeploymentCreate(BaseModel):
             raise ValueError("El archivo debe ser un INI válido con una sección [options]") from None
         if parser.sections() != ["options"] or parser.defaults():
             raise ValueError("Solo se permite la sección [options]")
-        reserved = {"addons_path", "data_dir", "admin_passwd", "http_port", "http_interface", "xmlrpc_port", "xmlrpc_interface", "logfile"}
+        reserved = {"addons_path", "data_dir", "admin_passwd", "http_port", "http_interface", "xmlrpc_port", "xmlrpc_interface", "logfile", "server_wide_modules"}
         for key in parser["options"]:
             if key in reserved or key.startswith("db_"):
                 raise ValueError(f"La opción {key} es administrada por OManager")
             if any(part in key for part in ("password", "passwd", "secret", "token", "private_key")):
                 raise ValueError("No incluyas credenciales en odoo.conf")
         return value
+
+
+class DatabaseCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=63, pattern=r"^[a-z][a-z0-9_]{0,62}$")
+    admin_email: EmailStr
+    admin_password: SecretStr = Field(min_length=14, max_length=256)
+
+    @field_validator("name")
+    @classmethod
+    def valid_database_name(cls, value: str) -> str:
+        if value.endswith("_") or value in {"postgres", "template0", "template1"}:
+            raise ValueError("Nombre de base de datos no permitido")
+        return value
+
+    @field_validator("admin_password")
+    @classmethod
+    def valid_admin_password(cls, value: SecretStr) -> SecretStr:
+        password = value.get_secret_value()
+        if password != password.strip() or any(not character.isprintable() for character in password):
+            raise ValueError("Invalid administrator password")
+        return value
+
+
+class OdooDatabaseUser(BaseModel):
+    id: int
+    name: str
+    login: str
+
+
+class DatabaseOperationResponse(BaseModel):
+    id: UUID
+    kind: Literal["list", "create", "users"]
+    status: Literal["queued", "running", "completed", "failed"]
+    database_name: str | None = None
+    databases: list[str] | None = None
+    users: list[OdooDatabaseUser] | None = None
+    error: str | None = None
 
 
 class DeployKeyCreate(BaseModel):

@@ -48,6 +48,14 @@
 - El aprovisionador ejecuta operaciones predefinidas para proyectos nuevos,
   sin aceptar comandos, imágenes ni rutas Docker arbitrarias desde la interfaz.
   No está diseñado para gestionar recursos externos ni para producción.
+- La API encola el inventario y la creación de bases solo para despliegues
+  `ready`; el aprovisionador verifica los IDs y etiquetas de propiedad antes
+  de contactar PostgreSQL u Odoo. El inventario usa una consulta SQL fija y
+  excluye plantillas y la base `postgres`.
+- La contraseña inicial de Odoo se cifra en la operación pendiente, se envía
+  al contenedor mediante un archivo temporal en tmpfs y se elimina de la cola
+  al completar o interrumpir el trabajo. No se devuelve ni se registra. Las
+  bases parcialmente inicializadas se dejan intactas para revisión manual.
 - La configuración y la contraseña PostgreSQL de cada proyecto se guardan
   cifradas. Se entregan en archivos temporales dentro de los contenedores;
   las imágenes o procesos autorizados pueden leerlos en tiempo de ejecución.
@@ -61,6 +69,16 @@
   servidor indicado. No se siguen redirecciones ni se clonan submódulos.
 - Los errores pueden dejar recursos parciales que requieren revisión manual;
   no se eliminan automáticamente volúmenes ni datos.
+- El acceso SSO sigue D-012: tickets firmados HMAC, expiración de 60 segundos,
+  un solo uso y auditoría de operador, base y UID Odoo. Nunca persistir el
+  ticket completo ni registrar su contenido. La lista de usuarios internos se
+  cifra en la cola administrativa; solo usuarios activos no compartidos se
+  pueden seleccionar. El addon valida estas condiciones de nuevo en Odoo.
+- El secreto SSO es aleatorio por despliegue, cifrado con
+  `SECRETS_ENCRYPTION_KEY` en la base administrativa y entregado a Odoo en
+  `/run/omanager/sso-secret` mediante tmpfs. Protege la clave maestra y el
+  aprovisionador: quien controle el socket Docker o el secreto de cifrado puede
+  suplantar el flujo de confianza de OManager.
 
 ## Operación
 

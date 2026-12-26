@@ -125,3 +125,53 @@
   agente actual.   La excepción de escritura se limita a este aprovisionador para recursos
   nuevos; esta decisión no autoriza comandos arbitrarios ni la modificación
   de recursos ajenos.
+
+## D-011: Gestión de bases en despliegues administrados
+
+- **Estado:** Aceptada para la primera implementación.
+- **Decisión:** OManager podrá listar bases PostgreSQL no-template y crear
+  bases Odoo en una instancia `ready` asociada a un proyecto creado por
+  OManager. Las operaciones se encolan en la base administrativa y las ejecuta
+  el aprovisionador de D-010 tras comprobar la propiedad de ambos contenedores.
+- **Motivo:** mostrar y administrar desde el proyecto las bases de producción
+  que viven dentro de su propia instancia, no las bases administrativas ni
+  bases alojadas en infraestructura externa.
+- **Controles:** el acceso requiere rol administrador; el nombre se valida; la
+  contraseña inicial se cifra mientras espera la operación y se borra al
+  completarla; la creación usa la contraseña maestra ya configurada en Odoo.
+  La consulta PostgreSQL es fija y la creación se solicita por el endpoint
+  estándar de gestión de bases de Odoo.
+- **Límites:** no descubre ni modifica instancias externas, no permite borrar
+  bases, no implementa bases de prueba ni neutralización. Una creación parcial
+  se informa y no se elimina automáticamente. El acceso como usuario se
+  habilitó posteriormente bajo los controles de D-012.
+- **Relación con D-002, D-003 y D-010:** no cambia el proxy de solo lectura ni
+  autoriza comandos arbitrarios; amplía las operaciones específicas del
+  aprovisionador para recursos pertenecientes a OManager.
+
+## D-012: Acceso SSO auditado a bases Odoo administradas
+
+- **Estado:** Aceptada e implementada en la instancia Odoo 19 actual; el acceso
+  como administrador se validó en vivo. Falta probar otros usuarios y
+  escenarios negativos de ticket.
+- **Decisión:** ofrecer **Conectar** como administrador y **Conectar como**
+  usuario interno activo desde una base de producción de un proyecto OManager.
+  Un addon `omanager_sso` en Odoo aceptará únicamente tickets HMAC firmados,
+  de un solo uso y con vencimiento de 60 segundos. Cada acceso registra el
+  operador OManager, la base y el ID del usuario Odoo. No se ofrece acceso a
+  usuarios portal/compartidos ni al superusuario técnico de Odoo.
+- **Motivo:** permitir soporte y administración desde OManager sin pedir ni
+  persistir contraseñas de usuario Odoo.
+- **Controles:** el secreto de firma es aleatorio por despliegue, cifrado en la
+  base administrativa y montado temporalmente en Odoo; los tickets se envían
+  por POST y no se guardan en la auditoría. Odoo vuelve a validar estado activo
+  e interno, y consume el identificador del ticket atómicamente para impedir
+  replay. La emisión requiere una sesión y rol administrador, base incluida en
+  inventario reciente y protección de origen.
+- **Impacto:** instalar el addon como módulo server-wide y reiniciar Odoo para
+  aplicar la configuración. El desarrollador aprobó una interrupción breve;
+  ya se realizó en el despliegue actual. Si la instalación falla, el acceso
+  permanece deshabilitado y se ofrece reintento.
+- **Límites:** usuarios Odoo locales que no sean internos activos no son
+  seleccionables. La función no implementa bases de prueba, neutralización,
+  acceso remoto por dominio ni recuperación de sesiones.

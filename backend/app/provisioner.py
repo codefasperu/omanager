@@ -1,7 +1,11 @@
+import base64
+import configparser
+import json
 import logging
 import ipaddress
 import os
 import re
+import secrets
 import socket
 import socketserver
 import subprocess
@@ -9,6 +13,9 @@ import tarfile
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 from select import select as select_sockets
@@ -21,18 +28,65 @@ from docker.errors import DockerException, NotFound
 from sqlalchemy import URL, create_engine, select
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
-from app.models import Deployment
+from app.models import DatabaseOperation, Deployment
 from app.repository_urls import normalize_repository, repository_path
+from app.schemas import DatabaseCreateRequest
 
 logger = logging.getLogger("omanager.provisioner")
 LABEL_DEPLOYMENT = "org.omanager.deployment"
 LABEL_ROLE = "org.omanager.role"
 WAIT_PASSWORD = "while [ ! -s /run/omanager/password ]; do sleep 1; done; exec docker-entrypoint.sh postgres"
-WAIT_CONFIG = "while [ ! -s /run/omanager/odoo.conf ]; do sleep 1; done; exec /entrypoint.sh odoo"
+WAIT_CONFIG = "while [ ! -s /run/omanager/odoo.conf ] || [ ! -s /run/omanager/sso-secret ]; do sleep 1; done; exec /entrypoint.sh odoo"
 HEALTH_INTERVAL = 5_000_000_000
 HEALTH_TIMEOUT = 4_000_000_000
 MAX_ADDON_BYTES = 300 * 1024 * 1024
 MAX_ADDON_FILES = 40000
+DATABASE_LIST_QUERY = (
+    "SELECT replace(encode(convert_to(datname, 'UTF8'), 'base64'), chr(10), '') "
+    "FROM pg_database WHERE datallowconn AND NOT datistemplate "
+    "AND datname <> 'postgres' ORDER BY datname"
+)
+DATABASE_BASE_QUERY = "SELECT state FROM ir_module_module WHERE name = 'base'"
+DATABASE_USERS_QUERY = (
+    "SELECT replace(encode(convert_to(json_build_array(u.id, p.name, u.login)::text, 'UTF8'), 'base64'), chr(10), '') "
+    "FROM res_users u JOIN res_partner p ON p.id = u.partner_id "
+    "WHERE u.active AND NOT u.share AND u.id > 1 "
+    "ORDER BY p.name, u.id LIMIT 500"
+)
+SSO_BRIDGE_VERSION = 2
+ODOO_DATABASE_CREATE_SCRIPT = r"""
+import json
+import pathlib
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+request_path = pathlib.Path("/run/omanager/database-operation.json")
+try:
+    payload = json.loads(request_path.read_text(encoding="utf-8"))
+    form = urllib.parse.urlencode({
+        "master_pwd": payload["master_password"],
+        "name": payload["name"],
+        "lang": "es_ES",
+        "password": payload["admin_password"],
+        "login": payload["admin_email"],
+        "country_code": "PE",
+        "phone": "",
+    }).encode("utf-8")
+    request = urllib.request.Request(
+        "http://127.0.0.1:8069/web/database/create",
+        data=form,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=600) as response:
+            response.read()
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError):
+        sys.exit(2)
+finally:
+    request_path.unlink(missing_ok=True)
+"""
 
 
 class ProvisionError(Exception):
@@ -47,7 +101,7 @@ def set_stage(db: Session, deployment: Deployment, stage: str, status: str | Non
 
 
 def upload_secret(container, filename: str, content: bytes) -> None:
-    if filename not in {"password", "odoo.conf"}:
+    if filename not in {"password", "odoo.conf", "database-operation.json", "sso-secret"}:
         raise ProvisionError("Nombre de archivo de configuración no permitido")
     command = ["sh", "-c", f"umask 077; cat > /run/omanager/.{filename}.tmp && chmod 400 /run/omanager/.{filename}.tmp && mv /run/omanager/.{filename}.tmp /run/omanager/{filename}"]
     api = container.client.api
@@ -280,8 +334,26 @@ def wait_healthy(container, label: str, timeout: int = 180) -> None:
     raise ProvisionError(f"Se agotó el tiempo de inicio de {label}")
 
 
-def render_odoo_config(config: bytes, db_password: bytes, postgres_name: str, repositories, version: str, layout: str) -> bytes:
+def restart_odoo_with_secrets(container, signing_key: bytes, config: bytes) -> None:
+    container.restart(timeout=15)
+    upload_secret(container, "sso-secret", signing_key)
+    upload_secret(container, "odoo.conf", config)
+    wait_healthy(container, "Odoo con acceso seguro")
+
+
+def render_odoo_config(
+    config: bytes,
+    db_password: bytes,
+    postgres_name: str,
+    repositories,
+    version: str,
+    layout: str,
+    enable_sso: bool = False,
+) -> bytes:
+    config_text = config.decode("utf-8")
     paths = ["/usr/lib/python3/dist-packages/odoo/addons"]
+    if enable_sso:
+        paths.append("/mnt/extra-addons")
     for path in addon_paths(repositories, version, layout):
         if layout == "public-v1":
             parent = f"/mnt/extra-addons/{Path(path).parent}"
@@ -294,7 +366,31 @@ def render_odoo_config(config: bytes, db_password: bytes, postgres_name: str, re
         "data_dir = /var/lib/odoo\nhttp_port = 8069\nhttp_interface = 0.0.0.0\n"
         f"addons_path = {','.join(paths)}\n"
     )
-    return config + suffix.encode("utf-8")
+    if enable_sso:
+        parser = configparser.ConfigParser(interpolation=None)
+        parser.read_string(config_text)
+        configured_modules = parser.get("options", "server_wide_modules", fallback="base,web")
+        modules = list(dict.fromkeys(item.strip() for item in configured_modules.split(",") if item.strip()))
+        if "base" not in modules:
+            modules.insert(0, "base")
+        if "web" not in modules:
+            modules.append("web")
+        if "omanager_sso" not in modules:
+            modules.append("omanager_sso")
+        suffix += f"server_wide_modules = {','.join(modules)}\n"
+        config_text = re.sub(r"(?im)^\s*server_wide_modules\s*=.*(?:\r?\n|$)", "", config_text)
+    return config_text.encode("utf-8") + suffix.encode("utf-8")
+
+
+def create_sso_addon_archive(destination: Path) -> None:
+    addon_root = Path(__file__).parent / "odoo_addons" / "omanager_sso"
+    with tarfile.open(destination, mode="w") as archive:
+        for path in sorted(addon_root.rglob("*")):
+            if "__pycache__" in path.parts or path.suffix == ".pyc":
+                continue
+            if path.is_symlink() or not (path.is_dir() or path.is_file()):
+                raise ProvisionError("El complemento interno de acceso contiene archivos no admitidos")
+            archive.add(path, arcname=str(Path("omanager_sso") / path.relative_to(addon_root)), recursive=False)
 
 
 def provision(db: Session, client, deployment: Deployment, cipher: Fernet) -> None:
@@ -311,6 +407,11 @@ def provision(db: Session, client, deployment: Deployment, cipher: Fernet) -> No
         clones = clone_repositories(project.repositories, temporary, project.odoo_version, deployment.addons_layout)
         addons_archive = temporary / "addons.tar"
         create_addons_archive(clones, addons_archive, temporary, deployment.addons_layout == "public-v1")
+        sso_archive = temporary / "omanager-sso.tar"
+        create_sso_addon_archive(sso_archive)
+        with tarfile.open(sso_archive, mode="r") as internal_archive, tarfile.open(addons_archive, mode="a") as archive:
+            for member in internal_archive.getmembers():
+                archive.addfile(member, internal_archive.extractfile(member) if member.isfile() else None)
         set_stage(db, deployment, "Preparando imágenes de Odoo y PostgreSQL")
         existing_image_or_pull(client, "odoo", "19.0")
         existing_image_or_pull(client, "postgres", "16-alpine")
@@ -367,8 +468,27 @@ def provision(db: Session, client, deployment: Deployment, cipher: Fernet) -> No
         with addons_archive.open("rb") as archive:
             if not odoo.put_archive("/mnt/extra-addons", archive):
                 raise ProvisionError("No se pudieron instalar los addons públicos")
-        upload_secret(odoo, "odoo.conf", render_odoo_config(config, password, postgres_name, project.repositories, project.odoo_version, deployment.addons_layout))
+        if deployment.encrypted_sso_secret is None:
+            deployment.encrypted_sso_secret = cipher.encrypt(secrets.token_bytes(32))
+            db.commit()
+        upload_secret(odoo, "sso-secret", cipher.decrypt(deployment.encrypted_sso_secret))
+        upload_secret(
+            odoo,
+            "odoo.conf",
+            render_odoo_config(
+                config,
+                password,
+                postgres_name,
+                project.repositories,
+                project.odoo_version,
+                deployment.addons_layout,
+                enable_sso=True,
+            ),
+        )
         wait_healthy(odoo, "Odoo")
+        deployment.sso_bridge_version = SSO_BRIDGE_VERSION
+        deployment.sso_bridge_status = "ready"
+        deployment.sso_bridge_error = None
         set_stage(db, deployment, "Odoo disponible", "ready")
 
 
@@ -389,8 +509,18 @@ def restore_secrets(db: Session, client, deployment: Deployment, cipher: Fernet,
             upload_secret(container, "password", password)
         else:
             config = cipher.decrypt(deployment.encrypted_config)
-            content = render_odoo_config(config, password, postgres.name, deployment.project.repositories, deployment.project.odoo_version, deployment.addons_layout)
+            content = render_odoo_config(
+                config,
+                password,
+                postgres.name,
+                deployment.project.repositories,
+                deployment.project.odoo_version,
+                deployment.addons_layout,
+                enable_sso=deployment.sso_bridge_status == "ready",
+            )
             upload_secret(container, "odoo.conf", content)
+            if deployment.sso_bridge_status == "ready" and deployment.encrypted_sso_secret:
+                upload_secret(container, "sso-secret", cipher.decrypt(deployment.encrypted_sso_secret))
         starts[container.id] = started
         changed = True
     healthy = all(
@@ -401,6 +531,188 @@ def restore_secrets(db: Session, client, deployment: Deployment, cipher: Fernet,
         set_stage(db, deployment, "Odoo disponible", "ready")
     elif deployment.status == "ready" and (changed or not healthy):
         set_stage(db, deployment, "Comprobando el estado de Odoo y PostgreSQL", "stopped")
+
+
+def ensure_sso_bridge(db: Session, client, deployment: Deployment, cipher: Fernet, starts: dict[str, str]) -> None:
+    if deployment.sso_bridge_status == "failed":
+        return
+    if deployment.sso_bridge_status == "ready" and deployment.sso_bridge_version >= SSO_BRIDGE_VERSION:
+        return
+    if deployment.sso_bridge_status not in {"pending", "ready"}:
+        return
+    deployment.sso_bridge_status = "pending"
+    db.commit()
+    if not deployment.odoo_container_id or not deployment.postgres_container_id or not deployment.addons_volume:
+        raise ProvisionError("Faltan recursos para habilitar el acceso seguro")
+    set_stage(db, deployment, "Instalando acceso seguro a Odoo", "running")
+    odoo = get_owned_container(client, deployment.odoo_container_id, deployment.id, "odoo")
+    postgres = get_owned_container(client, deployment.postgres_container_id, deployment.id, "postgres")
+    if not odoo.attrs["State"]["Running"]:
+        raise ProvisionError("Odoo no está en ejecución para habilitar el acceso seguro")
+    if deployment.encrypted_sso_secret is None:
+        deployment.encrypted_sso_secret = cipher.encrypt(secrets.token_bytes(32))
+        db.commit()
+
+    with tempfile.TemporaryDirectory(dir="/workspace", prefix="sso-") as temporary:
+        addon_archive = Path(temporary) / "omanager-sso.tar"
+        create_sso_addon_archive(addon_archive)
+        with addon_archive.open("rb") as archive:
+            if not odoo.put_archive("/mnt/extra-addons", archive):
+                raise ProvisionError("No se pudo instalar el complemento de acceso seguro")
+
+    config = cipher.decrypt(deployment.encrypted_config)
+    password = cipher.decrypt(deployment.encrypted_db_password)
+    content = render_odoo_config(
+        config,
+        password,
+        postgres.name,
+        deployment.project.repositories,
+        deployment.project.odoo_version,
+        deployment.addons_layout,
+        enable_sso=True,
+    )
+    restart_odoo_with_secrets(odoo, cipher.decrypt(deployment.encrypted_sso_secret), content)
+    deployment.sso_bridge_status = "ready"
+    deployment.sso_bridge_version = SSO_BRIDGE_VERSION
+    deployment.sso_bridge_error = None
+    starts[odoo.id] = odoo.attrs["State"]["StartedAt"]
+    set_stage(db, deployment, "Odoo disponible", "ready")
+
+
+def container_exec_output(container, command: list[str]) -> bytes:
+    exit_code, output = container.exec_run(command, demux=True)
+    stdout = output[0] if isinstance(output, tuple) else output
+    if exit_code != 0:
+        raise ProvisionError("No se pudo consultar la base de datos del proyecto")
+    return stdout or b""
+
+
+def list_project_databases(postgres) -> list[str]:
+    output = container_exec_output(
+        postgres,
+        ["psql", "-X", "-w", "-U", "odoo", "-d", "postgres", "-At", "-v", "ON_ERROR_STOP=1", "-c", DATABASE_LIST_QUERY],
+    )
+    databases = []
+    try:
+        for line in output.decode("ascii").splitlines():
+            if line:
+                databases.append(base64.b64decode(line, validate=True).decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ProvisionError("PostgreSQL devolvió un inventario de bases no válido") from None
+    return databases
+
+
+def list_project_database_users(postgres, database_name: str) -> list[dict[str, int | str]]:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}", database_name):
+        raise ProvisionError("El nombre de la base no es válido")
+    if database_name not in list_project_databases(postgres):
+        raise ProvisionError("La base seleccionada ya no está disponible")
+    output = container_exec_output(
+        postgres,
+        ["psql", "-X", "-w", "-U", "odoo", "-d", database_name, "-At", "-v", "ON_ERROR_STOP=1", "-c", DATABASE_USERS_QUERY],
+    )
+    users = []
+    try:
+        for line in output.decode("ascii").splitlines():
+            if not line:
+                continue
+            user_id, name, login = json.loads(base64.b64decode(line, validate=True))
+            if type(user_id) is not int or not isinstance(name, str) or not isinstance(login, str):
+                raise ValueError
+            users.append({"id": user_id, "name": name, "login": login})
+    except (UnicodeDecodeError, ValueError, TypeError):
+        raise ProvisionError("PostgreSQL devolvió un listado de usuarios no válido") from None
+    return users
+
+
+def database_has_odoo_base(postgres, database_name: str) -> bool:
+    output = container_exec_output(
+        postgres,
+        ["psql", "-X", "-w", "-U", "odoo", "-d", database_name, "-At", "-v", "ON_ERROR_STOP=1", "-c", DATABASE_BASE_QUERY],
+    )
+    return output.decode("ascii", errors="replace").strip() == "installed"
+
+
+def master_password_from_config(encrypted_config: bytes, cipher: Fernet) -> str:
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read_string(cipher.decrypt(encrypted_config).decode("utf-8"))
+        password = parser.get("options", "admin_passwd")
+    except (configparser.Error, InvalidToken, UnicodeDecodeError):
+        raise ProvisionError("No se pudo recuperar de forma segura la configuración de Odoo") from None
+    if not password:
+        raise ProvisionError("La instancia no tiene una contraseña maestra de Odoo configurada")
+    return password
+
+
+def create_project_database(postgres, odoo, deployment: Deployment, operation: DatabaseOperation, cipher: Fernet) -> list[str]:
+    if not operation.encrypted_payload or not operation.database_name:
+        raise ProvisionError("La solicitud de creación de base está incompleta")
+    try:
+        payload = json.loads(cipher.decrypt(operation.encrypted_payload))
+        request = DatabaseCreateRequest.model_validate(payload)
+    except (InvalidToken, ValueError, TypeError):
+        raise ProvisionError("No se pudo validar de forma segura la solicitud de creación") from None
+    if request.name != operation.database_name:
+        raise ProvisionError("El nombre de la base no coincide con la solicitud")
+
+    databases = list_project_databases(postgres)
+    if request.name in databases:
+        raise ProvisionError("Ya existe una base de datos con ese nombre")
+
+    odoo_payload = {
+        "name": request.name,
+        "admin_email": str(request.admin_email),
+        "admin_password": request.admin_password.get_secret_value(),
+        "master_password": master_password_from_config(deployment.encrypted_config, cipher),
+    }
+    upload_secret(odoo, "database-operation.json", json.dumps(odoo_payload).encode("utf-8"))
+    odoo.exec_run(["python3", "-c", ODOO_DATABASE_CREATE_SCRIPT], demux=True)
+
+    databases = list_project_databases(postgres)
+    if request.name not in databases:
+        raise ProvisionError("Odoo no pudo crear la base; revisa la configuración y vuelve a intentarlo")
+    try:
+        initialized = database_has_odoo_base(postgres, request.name)
+    except ProvisionError:
+        raise ProvisionError("La base quedó parcialmente inicializada; no se eliminó automáticamente") from None
+    if not initialized:
+        raise ProvisionError("La base quedó parcialmente inicializada; no se eliminó automáticamente")
+    return databases
+
+
+def process_database_operation(db: Session, client, cipher: Fernet, operation: DatabaseOperation) -> None:
+    operation.status = "running"
+    db.commit()
+    try:
+        deployment = db.get(Deployment, operation.deployment_id)
+        if (
+            deployment is None or deployment.status != "ready"
+            or not deployment.postgres_container_id or not deployment.odoo_container_id
+        ):
+            raise ProvisionError("La instancia del proyecto no está disponible")
+        postgres = get_owned_container(client, deployment.postgres_container_id, deployment.id, "postgres")
+        odoo = get_owned_container(client, deployment.odoo_container_id, deployment.id, "odoo")
+        if not all(container.attrs.get("State", {}).get("Running") for container in (postgres, odoo)):
+            raise ProvisionError("Los servicios del proyecto no están en ejecución")
+        if operation.kind == "list":
+            operation.result = list_project_databases(postgres)
+        elif operation.kind == "users" and operation.database_name:
+            users = list_project_database_users(postgres, operation.database_name)
+            operation.encrypted_result = cipher.encrypt(json.dumps(users).encode("utf-8"))
+            operation.result = None
+        elif operation.kind == "create":
+            operation.result = create_project_database(postgres, odoo, deployment, operation, cipher)
+        else:
+            raise ProvisionError("Tipo de operación de base no permitido")
+        operation.status = "completed"
+        operation.error = None
+    except (DockerException, ProvisionError, InvalidToken, OSError, ValueError, TypeError, KeyError) as exc:
+        logger.error("Falló la operación de base %s (%s)", operation.id, type(exc).__name__)
+        operation.status = "failed"
+        operation.error = str(exc) if isinstance(exc, ProvisionError) else "No se pudo completar la operación de base"
+    operation.encrypted_payload = None
+    db.commit()
 
 
 def run_worker() -> None:
@@ -416,6 +728,11 @@ def run_worker() -> None:
     with sessions() as db:
         for deployment in db.scalars(select(Deployment).where(Deployment.status == "running")):
             set_stage(db, deployment, "Despliegue interrumpido; requiere revisión manual", "interrupted")
+        for operation in db.scalars(select(DatabaseOperation).where(DatabaseOperation.status == "running")):
+            operation.status = "failed"
+            operation.error = "Operación interrumpida; actualiza el inventario antes de volver a intentar"
+            operation.encrypted_payload = None
+        db.commit()
     while True:
         with sessions() as db:
             active = list(db.scalars(
@@ -428,13 +745,34 @@ def run_worker() -> None:
                 except (DockerException, ProvisionError, InvalidToken, OSError) as exc:
                     logger.error("No se pudo comprobar el despliegue %s (%s)", deployment.id, type(exc).__name__)
                     set_stage(db, deployment, "No se pudo comprobar el despliegue; requiere revisión", "stopped")
+                try:
+                    ensure_sso_bridge(db, client, deployment, cipher, starts)
+                except (DockerException, ProvisionError, InvalidToken, OSError, tarfile.TarError) as exc:
+                    logger.error("No se pudo habilitar el acceso seguro del despliegue %s (%s)", deployment.id, type(exc).__name__)
+                    deployment.sso_bridge_status = "failed"
+                    deployment.sso_bridge_error = "No se pudo habilitar el acceso seguro; vuelve a intentarlo"
+                    db.commit()
+                    if deployment.status == "running":
+                        set_stage(db, deployment, "Odoo requiere revisión tras actualizar el acceso seguro", "stopped")
+            operation = db.scalar(
+                select(DatabaseOperation)
+                .where(DatabaseOperation.status == "queued")
+                .order_by(DatabaseOperation.created_at)
+                .with_for_update(skip_locked=True)
+                .limit(1)
+            )
+            if operation is not None:
+                process_database_operation(db, client, cipher, operation)
             deployment = db.scalar(
                 select(Deployment).where(Deployment.status == "queued").order_by(Deployment.created_at)
                 .options(selectinload(Deployment.project)).with_for_update(skip_locked=True).limit(1)
             )
-            if deployment is None:
+            if deployment is None and operation is None:
                 db.rollback()
                 time.sleep(5)
+                continue
+            if deployment is None:
+                db.rollback()
                 continue
             set_stage(db, deployment, "Iniciando despliegue", "running")
             try:

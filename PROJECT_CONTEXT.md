@@ -12,14 +12,16 @@ implementada ni validada.
 
 ## Alcance actual
 
-La Fase 1 incluye FastAPI, Next.js, PostgreSQL administrativo, migraciones,
-login inicial, agente local con conexión de solo lectura al Socket Proxy y
-Nginx interno. No implementa descubrimiento de contenedores ni inventario de
-bases de datos clientes existentes. El panel autenticado se configura en `localhost:84`, sin
-dominio. Permite guardar borradores de proyectos y referencias de repositorios
-en la base administrativa y generar claves SSH para repositorios privados.
-La implementación inicial de despliegue crea entornos nuevos con Odoo 19,
-PostgreSQL 16 y repositorios públicos; las claves aún no se usan al clonar.
+El panel autenticado se configura en `localhost:84`, sin dominio. Permite
+guardar proyectos y referencias de repositorios en la base administrativa. El
+aprovisionador crea despliegues nuevos con Odoo 19, PostgreSQL 16 y
+repositorios públicos; las claves privadas aún no se usan al clonar. En esos
+despliegues, administradores pueden consultar y crear bases de producción
+mediante operaciones encoladas y acotadas al proyecto. El acceso SSO auditado
+está desplegado en la instancia Odoo 19 actual y se validó la conexión como
+administrador. Falta validar en vivo la selección de otros usuarios y los
+casos de ticket vencido/reutilizado. No se descubren instancias externas.
+Bases de prueba y neutralización siguen pendientes.
 
 ## Decisiones principales
 
@@ -53,6 +55,7 @@ Las decisiones y sus motivos se registran en [DECISIONS.md](DECISIONS.md).
 | Cola futura | Redis | Compose; aún no consumido |
 | Límite de acceso Docker | Docker Socket Proxy, solo lectura | Compose |
 | Agente local | Python, Docker SDK; health/readiness solamente | Fase 1 |
+| Aprovisionador | Python, Docker SDK y tareas en PostgreSQL administrativa | Fase 3, implementación inicial |
 | Entrada pública | Nginx Proxy Manager existente | Alternativa opcional; TLS termina en NPM |
 | Reverse proxy de aplicación | Nginx oficial | Compose; acceso local en `127.0.0.1:84` |
 

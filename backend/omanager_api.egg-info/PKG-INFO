@@ -4,6 +4,8 @@ Version: 0.1.0
 Summary: API de administración de OManager
 Requires-Python: <3.14,>=3.13
 Requires-Dist: alembic<2,>=1.15
+Requires-Dist: cryptography<47,>=44
+Requires-Dist: docker<8,>=7.1
 Requires-Dist: email-validator<3,>=2.2
 Requires-Dist: fastapi<1,>=0.115
 Requires-Dist: psycopg[binary]<4,>=3.2

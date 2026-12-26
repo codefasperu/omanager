@@ -7,7 +7,7 @@ from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.middleware import SameOriginMiddleware
-from app.routers import auth, deploy_keys, health, projects
+from app.routers import auth, databases, deploy_keys, health, projects
 from app.settings import Settings, get_settings
 
 
@@ -44,6 +44,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(auth.router)
     app.include_router(health.router)
     app.include_router(projects.router)
+    app.include_router(databases.router)
     app.include_router(deploy_keys.router)
     return app
 
